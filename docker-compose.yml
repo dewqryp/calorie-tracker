@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-calorie_tracker}
+      POSTGRES_USER: ${POSTGRES_USER:-calorie_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-calorie_dev_password}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/001-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-calorie_app} -d ${POSTGRES_DB:-calorie_tracker}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    profiles: ["full"]
+    build: .
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_URL: ${DATABASE_URL_DOCKER:-postgresql://calorie_app:calorie_dev_password@db:5432/calorie_tracker}
+      SESSION_SECRET: ${SESSION_SECRET:-replace-this-with-a-random-secret-at-least-32-characters}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    command: ["sh", "-c", "node dist-server/server/src/migrate.js && node dist-server/server/src/seed.js && node dist-server/server/src/index.js"]
+
+volumes:
+  postgres_data:

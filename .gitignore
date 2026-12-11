@@ -1,6 +1,12 @@
 node_modules
 dist
+dist-server
 coverage
 .DS_Store
 *.local
 .impeccable/hook.cache.json
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-journal
