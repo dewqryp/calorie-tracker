@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -10,16 +11,36 @@ import {
   ArrowRight,
   CalendarDays,
   Check,
+  Cloud,
   ChevronDown,
   CircleHelp,
   Flame,
   Leaf,
+  LogIn,
+  LogOut,
   Pencil,
   Plus,
+  Search,
   Sparkles,
   Trash2,
   X,
 } from "lucide-react";
+import {
+  addEntry,
+  getCurrentAccount,
+  getDay,
+  importLocalTracker,
+  loginAccount,
+  logoutAccount,
+  registerAccount,
+  removeEntry,
+  searchFoods,
+  setDailyGoal,
+  updateEntry,
+  type Account,
+  type AuthResult,
+  type FoodCatalogItem,
+} from "./api";
 import { createDemoState } from "./sampleData";
 import {
   dateKey,
@@ -37,6 +58,7 @@ type ModalState =
   | { kind: "add"; meal: MealId }
   | { kind: "edit"; meal: MealId; entry: FoodEntry }
   | { kind: "goal" }
+  | { kind: "auth" }
   | null;
 
 const today = dateKey(new Date());
@@ -59,9 +81,90 @@ function App() {
   const [selectedDate, setSelectedDate] = useState(today);
   const [modal, setModal] = useState<ModalState>(null);
   const [storageError, setStorageError] = useState(initial.error);
+  const [user, setUser] = useState<Account | null>(null);
+  const [serverLoading, setServerLoading] = useState(false);
   const savedState = useRef(data);
 
   useEffect(() => {
+    let active = true;
+    getCurrentAccount()
+      .then((account) => {
+        if (!active || !account) return;
+        const emptyState: TrackerState = {
+          version: 1,
+          goal: 2000,
+          entriesByDate: {},
+          demoDate: null,
+        };
+        savedState.current = emptyState;
+        setData(emptyState);
+        setUser(account);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setStorageError(
+            error instanceof Error
+              ? `Серверный аккаунт недоступен. Пока открыт локальный дневник: ${error.message}`
+              : "Серверный аккаунт недоступен. Пока открыт локальный дневник.",
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const refreshDay = useCallback(async (date: string) => {
+    const snapshot = await getDay(date);
+    setData((current) => ({
+      ...current,
+      goal: snapshot.goal,
+      entriesByDate: {
+        ...current.entriesByDate,
+        [date]: snapshot.entries,
+      },
+      demoDate: null,
+    }));
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    setServerLoading(true);
+    getDay(selectedDate)
+      .then((snapshot) => {
+        if (!active) return;
+        setData((current) => ({
+          ...current,
+          goal: snapshot.goal,
+          entriesByDate: {
+            ...current.entriesByDate,
+            [selectedDate]: snapshot.entries,
+          },
+          demoDate: null,
+        }));
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setStorageError(
+            error instanceof Error
+              ? `Не удалось загрузить дневник из базы данных: ${error.message}`
+              : "Не удалось загрузить дневник из базы данных.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setServerLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selectedDate, user]);
+
+  useEffect(() => {
+    if (user) return;
     if (savedState.current === data) return;
     savedState.current = data;
     try {
@@ -72,14 +175,27 @@ function App() {
         "Не получилось сохранить изменения в этом браузере. Проверь, что хранилище доступно.",
       );
     }
-  }, [data]);
+  }, [data, user]);
 
   const entries = data.entriesByDate[selectedDate] ?? [];
   const totals = sumNutrition(entries);
   const remaining = data.goal - totals.calories;
   const isToday = selectedDate === today;
 
-  function saveEntry(entry: FoodEntry) {
+  async function saveEntry(entry: FoodEntry) {
+    if (user) {
+      const editing = modal?.kind === "edit";
+      if (editing) {
+        await updateEntry(selectedDate, entry);
+      } else {
+        await addEntry(selectedDate, entry);
+      }
+      await refreshDay(selectedDate);
+      setStorageError(null);
+      setModal(null);
+      return;
+    }
+
     setData((current) => {
       const currentEntries = current.entriesByDate[selectedDate] ?? [];
       const existingIndex = currentEntries.findIndex(
@@ -105,8 +221,23 @@ function App() {
     setModal(null);
   }
 
-  function deleteEntry(entry: FoodEntry) {
+  async function deleteEntry(entry: FoodEntry) {
     if (!window.confirm(`Удалить «${entry.name}» из дневника?`)) return;
+    if (user) {
+      try {
+        await removeEntry(entry.id);
+        await refreshDay(selectedDate);
+        setStorageError(null);
+      } catch (error) {
+        setStorageError(
+          error instanceof Error
+            ? `Не удалось удалить запись: ${error.message}`
+            : "Не удалось удалить запись.",
+        );
+      }
+      return;
+    }
+
     setData((current) => ({
       ...current,
       entriesByDate: {
@@ -119,9 +250,59 @@ function App() {
     }));
   }
 
-  function saveGoal(goal: number) {
+  async function saveGoal(goal: number) {
+    if (user) {
+      await setDailyGoal(selectedDate, goal);
+      await refreshDay(selectedDate);
+      setStorageError(null);
+      setModal(null);
+      return;
+    }
+
     setData((current) => ({ ...current, goal }));
     setModal(null);
+  }
+
+  async function handleAuthenticated(result: AuthResult) {
+    if (result.created) {
+      try {
+        await importLocalTracker(data);
+      } catch {
+        setStorageError(
+          "Аккаунт создан, но локальный дневник не удалось импортировать. Данные в этом браузере сохранены.",
+        );
+      }
+    }
+
+    setSelectedDate(today);
+    const emptyState: TrackerState = {
+      version: 1,
+      goal: 2000,
+      entriesByDate: {},
+      demoDate: null,
+    };
+    savedState.current = emptyState;
+    setData(emptyState);
+    setUser(result.user);
+    setModal(null);
+  }
+
+  async function handleLogout() {
+    try {
+      await logoutAccount();
+      const localState = loadTrackerState(window.localStorage, today);
+      savedState.current = localState;
+      setData(localState);
+      setSelectedDate(today);
+      setUser(null);
+      setStorageError(null);
+    } catch (error) {
+      setStorageError(
+        error instanceof Error
+          ? `Не удалось выйти из облачного аккаунта: ${error.message}`
+          : "Не удалось выйти из облачного аккаунта.",
+      );
+    }
   }
 
   function changeDate(days: number) {
@@ -140,10 +321,38 @@ function App() {
           <span className="brand-caption">дневник питания</span>
         </a>
         <div className="topbar-right">
-          <span className="privacy-note">
-            <span className="privacy-dot" />
-            Всё хранится только у тебя
-          </span>
+          {user ? (
+            <>
+              <span className="privacy-note cloud-note">
+                <Cloud size={15} />
+                Сохранено на сервере
+              </span>
+              <span className="account-email">{user.email}</span>
+              <button
+                type="button"
+                className="account-button"
+                onClick={handleLogout}
+              >
+                <LogOut size={15} />
+                Выйти
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="privacy-note">
+                <span className="privacy-dot" />
+                Локальный дневник
+              </span>
+              <button
+                type="button"
+                className="account-button"
+                onClick={() => setModal({ kind: "auth" })}
+              >
+                <LogIn size={15} />
+                Аккаунт
+              </button>
+            </>
+          )}
           <button
             className="help-button"
             type="button"
@@ -223,6 +432,12 @@ function App() {
             >
               <X size={17} />
             </button>
+          </div>
+        )}
+        {serverLoading && (
+          <div className="sync-status" role="status">
+            <Cloud size={14} />
+            Загружаем дневник с сервера…
           </div>
         )}
 
@@ -543,13 +758,18 @@ function App() {
 
         <footer className="page-footer">
           <span>Ёмко · личный дневник питания</span>
-          <span>Данные хранятся локально на этом устройстве</span>
+          <span>
+            {user
+              ? "Дневник хранится в серверном аккаунте"
+              : "Данные хранятся локально на этом устройстве"}
+          </span>
         </footer>
       </main>
 
       {modal?.kind === "add" && (
         <FoodDialog
           meal={modal.meal}
+          showCatalog={Boolean(user)}
           onClose={() => setModal(null)}
           onSave={saveEntry}
         />
@@ -558,6 +778,7 @@ function App() {
         <FoodDialog
           entry={modal.entry}
           meal={modal.meal}
+          showCatalog={Boolean(user)}
           onClose={() => setModal(null)}
           onSave={saveEntry}
         />
@@ -567,6 +788,12 @@ function App() {
           goal={data.goal}
           onClose={() => setModal(null)}
           onSave={saveGoal}
+        />
+      )}
+      {modal?.kind === "auth" && (
+        <AuthDialog
+          onClose={() => setModal(null)}
+          onAuthenticated={handleAuthenticated}
         />
       )}
     </div>
@@ -617,13 +844,15 @@ function NutrientProgress({
 function FoodDialog({
   entry,
   meal,
+  showCatalog,
   onClose,
   onSave,
 }: {
   entry?: FoodEntry;
   meal: MealId;
+  showCatalog: boolean;
   onClose: () => void;
-  onSave: (entry: FoodEntry) => void;
+  onSave: (entry: FoodEntry) => void | Promise<void>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(entry?.name ?? "");
@@ -633,6 +862,12 @@ function FoodDialog({
   const [carbs, setCarbs] = useState(entry?.carbs.toString() ?? "");
   const [fat, setFat] = useState(entry?.fat.toString() ?? "");
   const [selectedMeal, setSelectedMeal] = useState(entry?.meal ?? meal);
+  const [catalogFoods, setCatalogFoods] = useState<
+    FoodCatalogItem[]
+  >([]);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const isEditing = Boolean(entry);
 
   useEffect(() => {
@@ -641,18 +876,74 @@ function FoodDialog({
     return () => dialog?.close();
   }, []);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    const query = name.trim();
+    if (!showCatalog || query.length < 2) {
+      setCatalogFoods([]);
+      setCatalogLoading(false);
+      setCatalogError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setCatalogLoading(true);
+      searchFoods(query, controller.signal)
+        .then((result) => {
+          setCatalogFoods(result.foods);
+          setCatalogError(null);
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          setCatalogFoods([]);
+          setCatalogError(
+            error instanceof Error
+              ? `Каталог недоступен: ${error.message}`
+              : "Каталог недоступен.",
+          );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setCatalogLoading(false);
+        });
+    }, 220);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [name, showCatalog]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSave({
-      id: entry?.id ?? window.crypto.randomUUID(),
-      name: name.trim(),
-      portion: Number(portion),
-      calories: Number(calories),
-      protein: Number(protein || 0),
-      carbs: Number(carbs || 0),
-      fat: Number(fat || 0),
-      meal: selectedMeal,
-    });
+    setFormError(null);
+    try {
+      await onSave({
+        id: entry?.id ?? window.crypto.randomUUID(),
+        name: name.trim(),
+        portion: Number(portion),
+        calories: Number(calories),
+        protein: Number(protein || 0),
+        carbs: Number(carbs || 0),
+        fat: Number(fat || 0),
+        meal: selectedMeal,
+      });
+    } catch (error) {
+      setFormError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось сохранить запись.",
+      );
+    }
+  }
+
+  function selectFood(food: FoodCatalogItem) {
+    setName(food.name);
+    setPortion(food.portion.toString());
+    setCalories(food.calories.toString());
+    setProtein(food.protein.toString());
+    setCarbs(food.carbs.toString());
+    setFat(food.fat.toString());
+    setCatalogFoods([]);
   }
 
   return (
@@ -695,6 +986,44 @@ function FoodDialog({
             placeholder="Например, гречка с овощами"
           />
         </label>
+        {showCatalog && name.trim().length >= 2 && (
+          <div className="catalog-results" aria-label="Результаты поиска продуктов">
+            <div className="catalog-results-label">
+              <Search size={13} />
+              Подсказки из каталога
+            </div>
+            {catalogError ? (
+              <p className="catalog-message" role="status">
+                {catalogError}
+              </p>
+            ) : catalogLoading ? (
+              <p className="catalog-message" role="status">
+                Ищем в каталоге…
+              </p>
+            ) : catalogFoods.length > 0 ? (
+              catalogFoods.map((food) => (
+                <button
+                  type="button"
+                  className="catalog-result"
+                  key={food.id}
+                  onClick={() => selectFood(food)}
+                >
+                  <span>
+                    <strong>{food.name}</strong>
+                    <small>{food.category} · на 100 г</small>
+                  </span>
+                  <span className="catalog-kcal">
+                    {formatNumber(food.calories)} ккал
+                  </span>
+                </button>
+              ))
+            ) : (
+              <p className="catalog-message">
+                Совпадений нет — продолжай вводить продукт вручную.
+              </p>
+            )}
+          </div>
+        )}
         <div className="form-grid two-columns">
           <label className="form-field">
             <span>Порция, г</span>
@@ -777,6 +1106,11 @@ function FoodDialog({
             ))}
           </select>
         </label>
+        {formError && (
+          <p className="dialog-error" role="alert">
+            {formError}
+          </p>
+        )}
         <div className="dialog-actions">
           <button className="secondary-button" type="button" onClick={onClose}>
             Отмена
@@ -798,10 +1132,11 @@ function GoalDialog({
 }: {
   goal: number;
   onClose: () => void;
-  onSave: (goal: number) => void;
+  onSave: (goal: number) => void | Promise<void>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [value, setValue] = useState(goal.toString());
+  const [formError, setFormError] = useState<string | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -834,9 +1169,18 @@ function GoalDialog({
       </div>
       <form
         className="food-form"
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
-          onSave(Number(value));
+          setFormError(null);
+          try {
+            await onSave(Number(value));
+          } catch (error) {
+            setFormError(
+              error instanceof Error
+                ? error.message
+                : "Не удалось сохранить цель.",
+            );
+          }
         }}
       >
         <p className="goal-dialog-copy">
@@ -855,6 +1199,11 @@ function GoalDialog({
             onChange={(event) => setValue(event.target.value)}
           />
         </label>
+        {formError && (
+          <p className="dialog-error" role="alert">
+            {formError}
+          </p>
+        )}
         <div className="dialog-actions">
           <button className="secondary-button" type="button" onClick={onClose}>
             Отмена
@@ -862,6 +1211,155 @@ function GoalDialog({
           <button className="primary-button" type="submit">
             <Check size={16} />
             Сохранить цель
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function AuthDialog({
+  onClose,
+  onAuthenticated,
+}: {
+  onClose: () => void;
+  onAuthenticated: (result: AuthResult) => Promise<void>;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [mode, setMode] = useState<"login" | "register">("register");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      const result =
+        mode === "register"
+          ? await registerAccount(email, password)
+          : await loginAccount(email, password);
+      await onAuthenticated(result);
+    } catch (requestError) {
+      setError(
+        requestError instanceof Error
+          ? requestError.message
+          : "Не удалось войти. Попробуй ещё раз.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog
+      className="app-dialog auth-dialog"
+      ref={dialogRef}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="dialog-heading">
+        <div>
+          <span className="dialog-eyebrow">ДНЕВНИК ВСЕГДА С ТОБОЙ</span>
+          <h2>{mode === "register" ? "Создать аккаунт" : "С возвращением"}</h2>
+        </div>
+        <button
+          type="button"
+          className="dialog-close"
+          onClick={onClose}
+          aria-label="Закрыть"
+        >
+          <X size={19} />
+        </button>
+      </div>
+      <div className="auth-tabs" role="group" aria-label="Действие с аккаунтом">
+        <button
+          type="button"
+          className={mode === "register" ? "auth-tab active" : "auth-tab"}
+          aria-pressed={mode === "register"}
+          onClick={() => {
+            setMode("register");
+            setError(null);
+          }}
+        >
+          Регистрация
+        </button>
+        <button
+          type="button"
+          className={mode === "login" ? "auth-tab active" : "auth-tab"}
+          aria-pressed={mode === "login"}
+          onClick={() => {
+            setMode("login");
+            setError(null);
+          }}
+        >
+          Войти
+        </button>
+      </div>
+      <form className="food-form" onSubmit={submit}>
+        <label className="form-field">
+          <span>Электронная почта</span>
+          <input
+            autoFocus
+            required
+            type="email"
+            autoComplete="email"
+            maxLength={254}
+            value={email}
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="you@example.com"
+          />
+        </label>
+        <label className="form-field">
+          <span>Пароль</span>
+          <input
+            required
+            type="password"
+            autoComplete={mode === "register" ? "new-password" : "current-password"}
+            minLength={mode === "register" ? 10 : 1}
+            maxLength={128}
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder={
+              mode === "register" ? "Не менее 10 символов" : "Твой пароль"
+            }
+          />
+        </label>
+        {error && (
+          <p className="dialog-error" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="auth-note">
+          Записи привязаны к аккаунту на этом сервере. Пароль хранится только
+          в виде криптографического хеша.
+        </p>
+        <div className="dialog-actions">
+          <button className="secondary-button" type="button" onClick={onClose}>
+            Пока не сейчас
+          </button>
+          <button className="primary-button" type="submit" disabled={busy}>
+            {busy ? (
+              "Подключаем…"
+            ) : (
+              <>
+                <Cloud size={16} />
+                {mode === "register" ? "Создать аккаунт" : "Войти"}
+              </>
+            )}
           </button>
         </div>
       </form>

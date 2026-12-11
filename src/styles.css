@@ -113,7 +113,7 @@ select:focus-visible {
 .topbar-right {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 12px;
 }
 
 .privacy-note {
@@ -122,6 +122,48 @@ select:focus-visible {
   align-items: center;
   color: #6d776f;
   font-size: 12px;
+}
+
+.cloud-note {
+  color: #4c6c54;
+}
+
+.cloud-note svg {
+  color: #648c68;
+}
+
+.account-email {
+  max-width: 180px;
+  overflow: hidden;
+  color: #667167;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.account-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 35px;
+  padding: 0 11px;
+  color: #456149;
+  background: #edf3e9;
+  border: 1px solid #e4ecdf;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.account-button:hover {
+  background: #e3eddf;
+  border-color: #d3e1cf;
 }
 
 .privacy-dot {
@@ -297,6 +339,18 @@ p {
   background: transparent;
   border: 0;
   cursor: pointer;
+}
+
+.sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: -7px 0 15px;
+  padding: 7px 10px;
+  color: #526b55;
+  background: #edf3e9;
+  border-radius: 9px;
+  font-size: 10px;
 }
 
 .dashboard-grid {
@@ -1234,6 +1288,127 @@ p {
   color: #abb2aa;
 }
 
+.catalog-results {
+  overflow: auto;
+  max-height: 170px;
+  margin-top: -6px;
+  background: #fbfcf9;
+  border: 1px solid #e8ede5;
+  border-radius: 11px;
+}
+
+.catalog-results-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 6px;
+  color: #78847a;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.catalog-result {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  color: #3e4a41;
+  background: transparent;
+  border: 0;
+  border-top: 1px solid #edf0ea;
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalog-result:hover {
+  background: #f0f5eb;
+}
+
+.catalog-result > span:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.catalog-result strong {
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.catalog-result small,
+.catalog-kcal {
+  color: #88928a;
+  font-size: 9px;
+}
+
+.catalog-kcal {
+  flex: 0 0 auto;
+  color: #566a58;
+  font-weight: 600;
+}
+
+.catalog-message {
+  padding: 7px 10px 10px;
+  color: #818a82;
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.dialog-error {
+  padding: 9px 10px;
+  color: #834a3e;
+  background: #fff1ed;
+  border: 1px solid #f1ddd5;
+  border-radius: 9px;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.auth-dialog {
+  width: min(100% - 32px, 430px);
+}
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  margin: -4px 0 18px;
+  padding: 4px;
+  background: #f3f5f0;
+  border-radius: 11px;
+}
+
+.auth-tab {
+  min-height: 34px;
+  color: #778178;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-tab.active {
+  color: #3f5c46;
+  background: #fff;
+  box-shadow: 0 1px 5px rgba(37, 49, 39, 0.08);
+}
+
+.auth-note {
+  color: #78837a;
+  font-size: 9px;
+  line-height: 1.55;
+}
+
+.dialog-actions .primary-button:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .macro-fieldset {
   min-width: 0;
   margin: 0;
@@ -1351,6 +1526,10 @@ p {
     display: none;
   }
 
+  .account-email {
+    display: none;
+  }
+
   .page {
     width: min(100% - 32px, 560px);
     padding-top: 28px;
@@ -1436,6 +1615,16 @@ p {
 
   .topbar {
     padding: 0 14px;
+  }
+
+  .topbar-right {
+    gap: 7px;
+  }
+
+  .account-button {
+    min-height: 33px;
+    padding: 0 8px;
+    font-size: 10px;
   }
 
   .page-heading h1 {
