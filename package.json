@@ -17,14 +17,17 @@
     "db:down": "docker compose down",
     "db:migrate": "tsx server/src/migrate.ts",
     "db:seed": "tsx server/src/seed.ts",
+    "db:import:usda": "tsx server/src/import-usda.ts",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "cookie-parser": "^1.4.7",
+    "csv-parse": "^7.0.3",
     "dotenv": "^16.5.0",
     "express": "^5.1.0",
     "express-rate-limit": "^8.1.0",
+    "fflate": "^0.8.4",
     "helmet": "^8.1.0",
     "lucide-react": "^0.468.0",
     "pg": "^8.16.3",
@@ -43,9 +46,9 @@
     "@vitejs/plugin-react": "^5.0.0",
     "concurrently": "^9.2.1",
     "supertest": "^7.1.4",
+    "tsx": "^4.20.5",
     "typescript": "~5.8.3",
     "vite": "^7.0.0",
-    "vitest": "^5.1.2",
-    "tsx": "^4.20.5"
+    "vitest": "^5.1.2"
   }
 }
