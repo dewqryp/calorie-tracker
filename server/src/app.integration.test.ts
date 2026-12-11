@@ -43,6 +43,28 @@ afterAll(async () => {
 });
 
 describe("authenticated tracker API", () => {
+  it("allows paginated catalog browsing without an account", async () => {
+    const guest = request(app);
+    const page = await guest
+      .get("/api/foods?q=Гру&category=Фрукты&page=1&pageSize=1")
+      .expect(200);
+
+    expect(page.body).toMatchObject({
+      total: 1,
+      page: 1,
+      pageSize: 1,
+      totalPages: 1,
+      categories: ["Фрукты"],
+    });
+    expect(page.body.foods[0]).toMatchObject({
+      name: "Груша",
+      source: "curated",
+    });
+    expect(
+      (await guest.get("/api/foods?pageSize=500")).status,
+    ).toBe(400);
+  });
+
   it("isolates accounts, persists entries, goals, and one-time imports", async () => {
     const alice = request.agent(app);
     const registration = await alice

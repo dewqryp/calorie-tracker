@@ -15,6 +15,13 @@ export const dateSchema = z
 
 export const uuidSchema = z.string().uuid();
 
+export const foodCatalogQuerySchema = z.object({
+  q: z.string().trim().max(80).default(""),
+  category: z.string().trim().max(100).default(""),
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(60).default(30),
+});
+
 export const registerSchema = z.object({
   email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
   password: z.string().min(10).max(128),

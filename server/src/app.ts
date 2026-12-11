@@ -27,6 +27,7 @@ import {
   dateSchema,
   entryRequestSchema,
   foodEntrySchema,
+  foodCatalogQuerySchema,
   goalRequestSchema,
   importRequestSchema,
   loginSchema,
@@ -49,6 +50,7 @@ type FoodRow = QueryResultRow & {
   id: string;
   name: string;
   category: string;
+  source: string;
   serving_grams: string | number;
   calories: string | number;
   protein: string | number;
@@ -81,6 +83,7 @@ function toFood(row: FoodRow) {
     id: row.id,
     name: row.name,
     category: row.category,
+    source: row.source,
     portion: Number(row.serving_grams),
     calories: Number(row.calories),
     protein: Number(row.protein),
@@ -576,26 +579,51 @@ export function createApp(database: Pool) {
     },
   );
 
-  app.get("/api/foods", authenticated, async (request, response, next) => {
-    const search = request.query.q;
-    if (
-      search !== undefined &&
-      (typeof search !== "string" || search.trim().length > 80)
-    ) {
-      response.status(400).json({ error: "Поисковый запрос слишком длинный." });
+  app.get("/api/foods", async (request, response, next) => {
+    const parsed = foodCatalogQuerySchema.safeParse({
+      q: request.query.q ?? "",
+      category: request.query.category ?? "",
+      page: request.query.page ?? 1,
+      pageSize: request.query.pageSize ?? 30,
+    });
+    if (!parsed.success) {
+      response.status(400).json({ error: "Проверь параметры поиска каталога." });
       return;
     }
 
     try {
-      const result = await database.query<FoodRow>(
-        `SELECT id, name, category, serving_grams, calories, protein, carbs, fat
+      const { q, category, page, pageSize } = parsed.data;
+      const filterValues = [q, category];
+      const [foodsResult, totalResult, categoriesResult] = await Promise.all([
+        database.query<FoodRow>(
+          `SELECT id, name, category, source, serving_grams, calories, protein, carbs, fat
            FROM food_catalog
-          WHERE $1::text = '' OR LOWER(name) LIKE LOWER($1) || '%'
-          ORDER BY name
-          LIMIT 30`,
-        [typeof search === "string" ? search.trim() : ""],
-      );
-      response.json({ foods: result.rows.map(toFood) });
+          WHERE ($1::text = '' OR POSITION(LOWER($1) IN LOWER(name)) > 0)
+            AND ($2::text = '' OR category = $2)
+          ORDER BY name, id
+          LIMIT $3 OFFSET $4`,
+          [...filterValues, pageSize, (page - 1) * pageSize],
+        ),
+        database.query<{ total: string }>(
+          `SELECT COUNT(*) AS total
+             FROM food_catalog
+            WHERE ($1::text = '' OR POSITION(LOWER($1) IN LOWER(name)) > 0)
+              AND ($2::text = '' OR category = $2)`,
+          filterValues,
+        ),
+        database.query<{ category: string }>(
+          "SELECT DISTINCT category FROM food_catalog ORDER BY category",
+        ),
+      ]);
+      const total = Number(totalResult.rows[0]?.total ?? 0);
+      response.json({
+        foods: foodsResult.rows.map(toFood),
+        categories: categoriesResult.rows.map((row) => row.category),
+        total,
+        page,
+        pageSize,
+        totalPages: Math.ceil(total / pageSize),
+      });
     } catch (error) {
       next(error);
     }

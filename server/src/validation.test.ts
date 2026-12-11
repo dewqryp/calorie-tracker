@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dateSchema,
   entryRequestSchema,
+  foodCatalogQuerySchema,
   goalRequestSchema,
   registerSchema,
 } from "./validation.js";
@@ -54,6 +55,20 @@ describe("API validation", () => {
         fat: 1,
         meal: "dessert",
       }).success,
+    ).toBe(false);
+  });
+
+  it("bounds catalog pagination and normalizes its filters", () => {
+    expect(
+      foodCatalogQuerySchema.parse({
+        q: "  Apple ",
+        category: " Fruits ",
+        page: "2",
+        pageSize: "40",
+      }),
+    ).toEqual({ q: "Apple", category: "Fruits", page: 2, pageSize: 40 });
+    expect(
+      foodCatalogQuerySchema.safeParse({ page: "0", pageSize: "500" }).success,
     ).toBe(false);
   });
 });

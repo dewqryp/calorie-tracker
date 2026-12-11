@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import {
   addEntry,
+  getFoodCatalog,
   getCurrentAccount,
   getDay,
   importLocalTracker,
@@ -40,6 +41,7 @@ import {
   type Account,
   type AuthResult,
   type FoodCatalogItem,
+  type FoodCatalogPage,
 } from "./api";
 import { createDemoState } from "./sampleData";
 import {
@@ -55,10 +57,11 @@ import { loadTrackerState, saveTrackerState } from "./storage";
 import { MEALS, type FoodEntry, type MealId, type TrackerState } from "./types";
 
 type ModalState =
-  | { kind: "add"; meal: MealId }
+  | { kind: "add"; meal: MealId; initialFood?: FoodCatalogItem }
   | { kind: "edit"; meal: MealId; entry: FoodEntry }
   | { kind: "goal" }
   | { kind: "auth" }
+  | { kind: "catalog" }
   | null;
 
 const today = dateKey(new Date());
@@ -353,6 +356,15 @@ function App() {
               </button>
             </>
           )}
+          <button
+            type="button"
+            className="account-button catalog-open-button"
+            aria-label="Открыть каталог продуктов"
+            onClick={() => setModal({ kind: "catalog" })}
+          >
+            <Search size={15} />
+            <span>Каталог</span>
+          </button>
           <button
             className="help-button"
             type="button"
@@ -769,6 +781,7 @@ function App() {
       {modal?.kind === "add" && (
         <FoodDialog
           meal={modal.meal}
+          initialFood={modal.initialFood}
           showCatalog={Boolean(user)}
           onClose={() => setModal(null)}
           onSave={saveEntry}
@@ -794,6 +807,14 @@ function App() {
         <AuthDialog
           onClose={() => setModal(null)}
           onAuthenticated={handleAuthenticated}
+        />
+      )}
+      {modal?.kind === "catalog" && (
+        <FoodCatalogDialog
+          onClose={() => setModal(null)}
+          onSelectFood={(food) =>
+            setModal({ kind: "add", meal: "breakfast", initialFood: food })
+          }
         />
       )}
     </div>
@@ -841,26 +862,243 @@ function NutrientProgress({
   );
 }
 
+function FoodCatalogDialog({
+  onClose,
+  onSelectFood,
+}: {
+  onClose: () => void;
+  onSelectFood: (food: FoodCatalogItem) => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("");
+  const [page, setPage] = useState(1);
+  const [catalog, setCatalog] = useState<FoodCatalogPage | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError(null);
+
+    const timer = window.setTimeout(() => {
+      getFoodCatalog(
+        { q: query.trim(), category, page, pageSize: 24 },
+        controller.signal,
+      )
+        .then(setCatalog)
+        .catch((requestError: unknown) => {
+          if (controller.signal.aborted) return;
+          setCatalog(null);
+          setError(
+            requestError instanceof Error
+              ? `Не удалось загрузить каталог: ${requestError.message}`
+              : "Не удалось загрузить каталог.",
+          );
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLoading(false);
+        });
+    }, 160);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [category, page, query]);
+
+  return (
+    <dialog
+      className="app-dialog catalog-dialog"
+      ref={dialogRef}
+      aria-labelledby="catalog-dialog-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="dialog-heading">
+        <div>
+          <h2 id="catalog-dialog-title">Каталог продуктов</h2>
+          <p className="catalog-dialog-copy">
+            USDA FoodData Central · пищевые значения на 100 г
+          </p>
+        </div>
+        <button
+          type="button"
+          className="dialog-close"
+          onClick={onClose}
+          aria-label="Закрыть каталог"
+        >
+          <X size={19} />
+        </button>
+      </div>
+
+      <div className="catalog-toolbar">
+        <label className="catalog-search">
+          <Search size={16} aria-hidden="true" />
+          <input
+            autoFocus
+            aria-label="Поиск по названию"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+            placeholder="Например, apple, chicken, rice"
+          />
+        </label>
+        <label className="catalog-category">
+          <span>Категория</span>
+          <select
+            value={category}
+            onChange={(event) => {
+              setCategory(event.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">Все категории</option>
+            {(catalog?.categories ?? []).map((item) => (
+              <option value={item} key={item}>
+                {item}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="catalog-results-summary" aria-live="polite">
+        <span>
+          {catalog
+            ? `${formatNumber(catalog.total)} позиций`
+            : "Загружаем базу продуктов…"}
+        </span>
+        {loading && <span className="catalog-loading">Обновляем список…</span>}
+      </div>
+
+      {error ? (
+        <p className="catalog-state catalog-state-error" role="alert">
+          {error}
+        </p>
+      ) : loading && !catalog ? (
+        <div className="catalog-skeleton" aria-label="Загрузка каталога">
+          {Array.from({ length: 5 }, (_, index) => (
+            <span key={index} />
+          ))}
+        </div>
+      ) : catalog && catalog.foods.length > 0 ? (
+        <div className="catalog-list">
+          {catalog.foods.map((food) => (
+            <button
+              type="button"
+              className="catalog-browser-item"
+              key={food.id}
+              onClick={() => onSelectFood(food)}
+            >
+              <span className="catalog-product-main">
+                <strong>{food.name}</strong>
+                <small>
+                  {food.category} · {food.source.startsWith("USDA") ? "USDA" : "Ёмко"}
+                </small>
+              </span>
+              <span className="catalog-nutrition">
+                <strong>{formatNumber(food.calories)} ккал</strong>
+                <small>
+                  Б {formatNumber(food.protein)} · У {formatNumber(food.carbs)} · Ж{" "}
+                  {formatNumber(food.fat)}
+                </small>
+              </span>
+              <span className="catalog-add-label">
+                <Plus size={14} />
+                Добавить
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="catalog-state">
+          {loading
+            ? "Обновляем список продуктов…"
+            : "Ничего не найдено. Измени запрос или выбери другую категорию."}
+        </p>
+      )}
+
+      {catalog && catalog.totalPages > 1 && (
+        <div className="catalog-pagination">
+          <span>
+            Страница {catalog.page} из {catalog.totalPages}
+          </span>
+          <div>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={page <= 1 || loading}
+              onClick={() => setPage((current) => current - 1)}
+            >
+              Назад
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={page >= catalog.totalPages || loading}
+              onClick={() => setPage((current) => current + 1)}
+            >
+              Дальше
+            </button>
+          </div>
+        </div>
+      )}
+
+      <p className="catalog-source-note">
+        Названия сохранены на языке источника. Значения справочные — сверяй их с
+        упаковкой продукта.
+      </p>
+    </dialog>
+  );
+}
+
 function FoodDialog({
   entry,
+  initialFood,
   meal,
   showCatalog,
   onClose,
   onSave,
 }: {
   entry?: FoodEntry;
+  initialFood?: FoodCatalogItem;
   meal: MealId;
   showCatalog: boolean;
   onClose: () => void;
   onSave: (entry: FoodEntry) => void | Promise<void>;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const [name, setName] = useState(entry?.name ?? "");
-  const [portion, setPortion] = useState(entry?.portion.toString() ?? "");
-  const [calories, setCalories] = useState(entry?.calories.toString() ?? "");
-  const [protein, setProtein] = useState(entry?.protein.toString() ?? "");
-  const [carbs, setCarbs] = useState(entry?.carbs.toString() ?? "");
-  const [fat, setFat] = useState(entry?.fat.toString() ?? "");
+  const [name, setName] = useState(entry?.name ?? initialFood?.name ?? "");
+  const [portion, setPortion] = useState(
+    entry?.portion.toString() ?? initialFood?.portion.toString() ?? "",
+  );
+  const [calories, setCalories] = useState(
+    entry?.calories.toString() ?? initialFood?.calories.toString() ?? "",
+  );
+  const [protein, setProtein] = useState(
+    entry?.protein.toString() ?? initialFood?.protein.toString() ?? "",
+  );
+  const [carbs, setCarbs] = useState(
+    entry?.carbs.toString() ?? initialFood?.carbs.toString() ?? "",
+  );
+  const [fat, setFat] = useState(
+    entry?.fat.toString() ?? initialFood?.fat.toString() ?? "",
+  );
   const [selectedMeal, setSelectedMeal] = useState(entry?.meal ?? meal);
   const [catalogFoods, setCatalogFoods] = useState<
     FoodCatalogItem[]

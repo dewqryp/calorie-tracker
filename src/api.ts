@@ -20,11 +20,21 @@ export type FoodCatalogItem = {
   id: string;
   name: string;
   category: string;
+  source: string;
   portion: number;
   calories: number;
   protein: number;
   carbs: number;
   fat: number;
+};
+
+export type FoodCatalogPage = {
+  foods: FoodCatalogItem[];
+  categories: string[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 };
 
 export class ApiError extends Error {
@@ -147,8 +157,20 @@ export function importLocalTracker(state: TrackerState) {
 }
 
 export function searchFoods(query: string, signal?: AbortSignal) {
-  return request<{ foods: FoodCatalogItem[] }>(
-    `/foods?q=${encodeURIComponent(query)}`,
+  return getFoodCatalog({ q: query, page: 1, pageSize: 30 }, signal);
+}
+
+export function getFoodCatalog(
+  options: { q?: string; category?: string; page?: number; pageSize?: number },
+  signal?: AbortSignal,
+) {
+  const params = new URLSearchParams();
+  if (options.q) params.set("q", options.q);
+  if (options.category) params.set("category", options.category);
+  if (options.page) params.set("page", String(options.page));
+  if (options.pageSize) params.set("pageSize", String(options.pageSize));
+  return request<FoodCatalogPage>(
+    `/foods?${params.toString()}`,
     { signal },
   );
 }
