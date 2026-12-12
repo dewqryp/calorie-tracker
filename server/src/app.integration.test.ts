@@ -202,4 +202,150 @@ describe("authenticated tracker API", () => {
       ).status,
     ).toBe(400);
   });
+
+  it("persists profiles, personal foods, favorites, recipes, and weight history", async () => {
+    const member = request.agent(app);
+    await member
+      .post("/api/auth/register")
+      .send({ email: "personal@example.com", password: "safe-password-123" })
+      .expect(201);
+
+    const profile = {
+      displayName: "Алекс",
+      age: 30,
+      heightCm: 178,
+      currentWeightKg: 72.5,
+      sex: "male",
+      activityLevel: "moderate",
+      weightGoal: "maintain",
+      calorieGoal: 2150,
+      proteinGoal: 130,
+      carbsGoal: 240,
+      fatGoal: 75,
+    };
+    expect((await member.get("/api/profile").expect(200)).body.profile.calorieGoal)
+      .toBe(2000);
+    expect(
+      (
+        await member.put("/api/profile").send(profile).expect(200)
+      ).body.profile,
+    ).toMatchObject(profile);
+    expect(
+      (
+        await member.get("/api/tracker?date=2026-12-12").expect(200)
+      ).body.goal,
+    ).toBe(2150);
+    const history = await member
+      .get("/api/tracker/history?from=2026-12-10&to=2026-12-12")
+      .expect(200);
+    expect(history.body.days).toHaveLength(3);
+    expect(history.body.days[2]).toMatchObject({
+      date: "2026-12-12",
+      goal: 2150,
+      entryCount: 0,
+      calories: 0,
+    });
+
+    await member
+      .put("/api/weight")
+      .send({ date: "2026-12-10", weightKg: 72.5 })
+      .expect(200);
+    await member
+      .put("/api/weight")
+      .send({ date: "2026-12-11", weightKg: 71.2 })
+      .expect(200);
+    expect((await member.get("/api/weight").expect(200)).body.measurements).toEqual([
+      { id: expect.any(String), date: "2026-12-10", weightKg: 72.5 },
+      { id: expect.any(String), date: "2026-12-11", weightKg: 71.2 },
+    ]);
+
+    const personalFood = (
+      await member
+        .post("/api/user-foods")
+        .send({
+          name: "Овсяные хлопья",
+          calories: 389,
+          protein: 16.9,
+          carbs: 66.3,
+          fat: 6.9,
+        })
+        .expect(201)
+    ).body.food;
+    await member
+      .post("/api/user-foods")
+      .send({
+        name: "овсяные хлопья",
+        calories: 389,
+      })
+      .expect(409);
+
+    const catalogFoodId = (
+      await member.get("/api/foods?q=Груша").expect(200)
+    ).body.foods[0].id as string;
+    await member
+      .put("/api/favorites")
+      .send({ foodId: catalogFoodId, source: "catalog", favorite: true })
+      .expect(200);
+    await member
+      .put("/api/favorites")
+      .send({ foodId: personalFood.id, source: "custom", favorite: true })
+      .expect(200);
+    expect((await member.get("/api/favorites").expect(200)).body.foods).toHaveLength(2);
+    expect((await member.get("/api/user-foods").expect(200)).body.foods[0].favorite)
+      .toBe(true);
+
+    const recipeId = (
+      await member
+        .post("/api/recipes")
+        .send({
+          name: "Завтрак с овсянкой",
+          servings: 2,
+          ingredients: [
+            { catalogFoodId, portionGrams: 100 },
+            { userFoodId: personalFood.id, portionGrams: 50 },
+          ],
+        })
+        .expect(201)
+    ).body.id as string;
+    const recipe = (await member.get("/api/recipes").expect(200)).body.recipes[0];
+    expect(recipe).toMatchObject({
+      id: recipeId,
+      servings: 2,
+      portion: 75,
+      calories: 125.8,
+      ingredients: expect.arrayContaining([
+        expect.objectContaining({ name: "Груша", portionGrams: 100 }),
+        expect.objectContaining({ name: "Овсяные хлопья", portionGrams: 50 }),
+      ]),
+    });
+
+    await member
+      .put(`/api/recipes/${recipeId}`)
+      .send({
+        name: "Один завтрак",
+        servings: 1,
+        ingredients: [{ userFoodId: personalFood.id, portionGrams: 50 }],
+      })
+      .expect(200);
+    expect((await member.get("/api/recipes").expect(200)).body.recipes[0].calories)
+      .toBe(194.5);
+    await member.delete(`/api/user-foods/${personalFood.id}`).expect(409);
+    await member.delete(`/api/recipes/${recipeId}`).expect(204);
+    await member.delete(`/api/user-foods/${personalFood.id}`).expect(204);
+    await member.delete("/api/weight/2026-12-11").expect(204);
+    expect((await member.get("/api/profile").expect(200)).body.profile.currentWeightKg)
+      .toBe(72.5);
+
+    const otherMember = request.agent(app);
+    await otherMember
+      .post("/api/auth/register")
+      .send({ email: "other-personal@example.com", password: "safe-password-123" })
+      .expect(201);
+    expect((await otherMember.get("/api/user-foods").expect(200)).body.foods).toEqual(
+      [],
+    );
+    expect((await otherMember.get("/api/weight").expect(200)).body.measurements).toEqual(
+      [],
+    );
+  });
 });

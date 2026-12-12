@@ -51,6 +51,72 @@ export const goalRequestSchema = z.object({
   goal: z.number().int().min(1).max(10000),
 });
 
+export const profileRequestSchema = z.object({
+  displayName: z.string().trim().max(80),
+  age: z.number().int().min(13).max(120).nullable(),
+  heightCm: z.number().finite().min(80).max(250).nullable(),
+  currentWeightKg: z.number().finite().min(25).max(350).nullable(),
+  sex: z.enum(["female", "male", "unspecified"]),
+  activityLevel: z.enum(["sedentary", "light", "moderate", "high", "very_high"]),
+  weightGoal: z.enum(["maintain", "lose", "gain"]),
+  calorieGoal: z.number().int().min(1).max(10000),
+  proteinGoal: z.number().finite().min(0).max(1000),
+  carbsGoal: z.number().finite().min(0).max(1000),
+  fatGoal: z.number().finite().min(0).max(1000),
+});
+
+export const weightMeasurementSchema = z.object({
+  date: dateSchema,
+  weightKg: z.number().finite().min(25).max(350),
+});
+
+export const historyQuerySchema = z
+  .object({
+    from: dateSchema,
+    to: dateSchema,
+  })
+  .refine(
+    ({ from, to }) =>
+      (new Date(`${to}T00:00:00Z`).getTime() -
+        new Date(`${from}T00:00:00Z`).getTime()) /
+        86_400_000 <=
+      366,
+    "History range must not exceed 366 days",
+  )
+  .refine(({ from, to }) => from <= to, "History start must not follow its end");
+
+export const userFoodRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  category: z.string().trim().max(100).default("Мои продукты"),
+  calories: z.number().finite().min(0).max(10000),
+  protein: z.number().finite().min(0).max(1000).default(0),
+  carbs: z.number().finite().min(0).max(1000).default(0),
+  fat: z.number().finite().min(0).max(1000).default(0),
+});
+
+export const favoriteRequestSchema = z.object({
+  foodId: uuidSchema,
+  source: z.enum(["catalog", "custom"]),
+  favorite: z.boolean(),
+});
+
+const recipeIngredientSchema = z
+  .object({
+    catalogFoodId: uuidSchema.optional(),
+    userFoodId: uuidSchema.optional(),
+    portionGrams: z.number().finite().min(0.1).max(10000),
+  })
+  .refine(
+    (ingredient) => Boolean(ingredient.catalogFoodId) !== Boolean(ingredient.userFoodId),
+    "Choose exactly one food source",
+  );
+
+export const recipeRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  servings: z.number().finite().min(0.1).max(100),
+  ingredients: z.array(recipeIngredientSchema).min(1).max(50),
+});
+
 export const importRequestSchema = z
   .object({
     goal: z.number().int().min(1).max(10000),

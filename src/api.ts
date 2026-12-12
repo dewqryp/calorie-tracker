@@ -37,6 +37,77 @@ export type FoodCatalogPage = {
   totalPages: number;
 };
 
+export type UserProfile = {
+  displayName: string;
+  age: number | null;
+  heightCm: number | null;
+  currentWeightKg: number | null;
+  sex: "female" | "male" | "unspecified";
+  activityLevel: "sedentary" | "light" | "moderate" | "high" | "very_high";
+  weightGoal: "maintain" | "lose" | "gain";
+  calorieGoal: number;
+  proteinGoal: number;
+  carbsGoal: number;
+  fatGoal: number;
+};
+
+export type UserFoodItem = FoodCatalogItem & {
+  favorite: boolean;
+};
+
+export type WeightMeasurement = {
+  id: string;
+  date: string;
+  weightKg: number;
+};
+
+export type NutritionHistoryDay = {
+  date: string;
+  goal: number;
+  entryCount: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+};
+
+export type RecipeIngredientInput = {
+  catalogFoodId?: string;
+  userFoodId?: string;
+  portionGrams: number;
+};
+
+export type RecipeIngredient = {
+  id: string;
+  foodId: string;
+  name: string;
+  source: string;
+  category: string;
+  portionGrams: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+};
+
+export type Recipe = {
+  id: string;
+  name: string;
+  servings: number;
+  portion: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+  ingredients: RecipeIngredient[];
+};
+
+export type RecipeInput = {
+  name: string;
+  servings: number;
+  ingredients: RecipeIngredientInput[];
+};
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -114,6 +185,123 @@ export function logoutAccount() {
 
 export function getDay(date: string) {
   return request<DaySnapshot>(`/tracker?date=${encodeURIComponent(date)}`);
+}
+
+export async function getProfile() {
+  const result = await request<{ profile: UserProfile }>("/profile");
+  return result.profile;
+}
+
+export async function saveProfile(profile: UserProfile) {
+  const result = await request<{ profile: UserProfile }>("/profile", {
+    method: "PUT",
+    body: JSON.stringify(profile),
+  });
+  return result.profile;
+}
+
+export async function getWeightHistory() {
+  const result = await request<{ measurements: WeightMeasurement[] }>("/weight");
+  return result.measurements;
+}
+
+export async function saveWeightMeasurement(date: string, weightKg: number) {
+  const result = await request<{ measurement: WeightMeasurement }>("/weight", {
+    method: "PUT",
+    body: JSON.stringify({ date, weightKg }),
+  });
+  return result.measurement;
+}
+
+export function removeWeightMeasurement(date: string) {
+  return request<void>(`/weight/${encodeURIComponent(date)}`, { method: "DELETE" });
+}
+
+export async function getNutritionHistory(from: string, to: string) {
+  const params = new URLSearchParams({ from, to });
+  const result = await request<{ days: NutritionHistoryDay[] }>(
+    `/tracker/history?${params.toString()}`,
+  );
+  return result.days;
+}
+
+export async function getPersonalFoods() {
+  const result = await request<{ foods: UserFoodItem[] }>("/user-foods");
+  return result.foods;
+}
+
+export async function createPersonalFood(
+  food: Omit<FoodCatalogItem, "id" | "source" | "portion">,
+) {
+  const result = await request<{ food: FoodCatalogItem }>("/user-foods", {
+    method: "POST",
+    body: JSON.stringify(food),
+  });
+  return result.food;
+}
+
+export async function updatePersonalFood(
+  id: string,
+  food: Omit<FoodCatalogItem, "id" | "source" | "portion">,
+) {
+  const result = await request<{ food: FoodCatalogItem }>(
+    `/user-foods/${encodeURIComponent(id)}`,
+    {
+      method: "PUT",
+      body: JSON.stringify(food),
+    },
+  );
+  return result.food;
+}
+
+export function removePersonalFood(id: string) {
+  return request<void>(`/user-foods/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function getFoodFavorites() {
+  const result = await request<{ foods: FoodCatalogItem[] }>("/favorites");
+  return result.foods;
+}
+
+export function setFoodFavorite(
+  foodId: string,
+  source: "catalog" | "custom",
+  favorite: boolean,
+) {
+  return request<{ foodId: string; source: string; favorite: boolean }>(
+    "/favorites",
+    {
+      method: "PUT",
+      body: JSON.stringify({ foodId, source, favorite }),
+    },
+  );
+}
+
+export async function getRecipes() {
+  const result = await request<{ recipes: Recipe[] }>("/recipes");
+  return result.recipes;
+}
+
+export function createRecipe(recipe: RecipeInput) {
+  return request<{ id: string }>("/recipes", {
+    method: "POST",
+    body: JSON.stringify(recipe),
+  });
+}
+
+export function updateRecipe(id: string, recipe: RecipeInput) {
+  return request<{ id: string }>(`/recipes/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: JSON.stringify(recipe),
+  });
+}
+
+export function removeRecipe(id: string) {
+  return request<void>(`/recipes/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }
 
 export function setDailyGoal(date: string, goal: number) {
