@@ -29,3 +29,56 @@ export type NutritionTotals = Pick<
   FoodEntry,
   "calories" | "protein" | "carbs" | "fat"
 >;
+
+export type PersonalProfile = {
+  displayName: string;
+  age: number | null;
+  heightCm: number | null;
+  currentWeightKg: number | null;
+  sex: "female" | "male" | "unspecified";
+  activityLevel: "sedentary" | "light" | "moderate" | "high" | "very_high";
+  weightGoal: "maintain" | "lose" | "gain";
+  calorieGoal: number;
+  proteinGoal: number;
+  carbsGoal: number;
+  fatGoal: number;
+};
+
+export type NutritionFood = {
+  id: string;
+  name: string;
+  category: string;
+  source: string;
+  portion: number;
+  calories: number;
+  protein: number;
+  carbs: number;
+  fat: number;
+};
+
+export type WeightMeasurement = {
+  id: string;
+  date: string;
+  weightKg: number;
+};
+
+export type SavedRecipeIngredient = {
+  food: NutritionFood;
+  portionGrams: number;
+};
+
+export type SavedRecipe = {
+  id: string;
+  name: string;
+  servings: number;
+  ingredients: SavedRecipeIngredient[];
+};
+
+export type PersonalData = {
+  profile: PersonalProfile;
+  foods: NutritionFood[];
+  favorites: NutritionFood[];
+  recipes: SavedRecipe[];
+  weights: WeightMeasurement[];
+  theme: "light" | "dark";
+};

@@ -1,4 +1,10 @@
-import type { FoodEntry, TrackerState } from "./types";
+import type {
+  FoodEntry,
+  NutritionFood,
+  PersonalProfile,
+  TrackerState,
+  WeightMeasurement as StoredWeightMeasurement,
+} from "./types";
 
 export type Account = {
   id: string;
@@ -16,17 +22,7 @@ export type DaySnapshot = {
   entries: FoodEntry[];
 };
 
-export type FoodCatalogItem = {
-  id: string;
-  name: string;
-  category: string;
-  source: string;
-  portion: number;
-  calories: number;
-  protein: number;
-  carbs: number;
-  fat: number;
-};
+export type FoodCatalogItem = NutritionFood;
 
 export type FoodCatalogPage = {
   foods: FoodCatalogItem[];
@@ -37,29 +33,13 @@ export type FoodCatalogPage = {
   totalPages: number;
 };
 
-export type UserProfile = {
-  displayName: string;
-  age: number | null;
-  heightCm: number | null;
-  currentWeightKg: number | null;
-  sex: "female" | "male" | "unspecified";
-  activityLevel: "sedentary" | "light" | "moderate" | "high" | "very_high";
-  weightGoal: "maintain" | "lose" | "gain";
-  calorieGoal: number;
-  proteinGoal: number;
-  carbsGoal: number;
-  fatGoal: number;
-};
+export type UserProfile = PersonalProfile;
 
 export type UserFoodItem = FoodCatalogItem & {
   favorite: boolean;
 };
 
-export type WeightMeasurement = {
-  id: string;
-  date: string;
-  weightKg: number;
-};
+export type WeightMeasurement = StoredWeightMeasurement;
 
 export type NutritionHistoryDay = {
   date: string;

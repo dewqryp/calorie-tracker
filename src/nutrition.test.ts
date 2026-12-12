@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { dateKey, progressPercent, shiftDate, sumNutrition } from "./nutrition";
-import type { FoodEntry } from "./types";
+import {
+  calculateCalorieSuggestion,
+  dateKey,
+  DEFAULT_PROFILE,
+  progressPercent,
+  scaleNutrition,
+  shiftDate,
+  sumNutrition,
+} from "./nutrition";
+import type { FoodEntry, NutritionFood } from "./types";
 
 const entries: FoodEntry[] = [
   {
@@ -53,5 +61,47 @@ describe("nutrition calculations", () => {
   it("shifts calendar dates across month boundaries without UTC drift", () => {
     expect(shiftDate("2026-03-01", -1)).toBe("2026-02-28");
     expect(dateKey(new Date(2026, 0, 2))).toBe("2026-01-02");
+  });
+
+  it("scales all nutrition values from the 100 g basis", () => {
+    const food: NutritionFood = {
+      id: "oats",
+      name: "Овсянка",
+      category: "Крупы",
+      source: "custom",
+      portion: 100,
+      calories: 389,
+      protein: 16.9,
+      carbs: 66.3,
+      fat: 6.9,
+    };
+    expect(scaleNutrition(food, 50)).toEqual({
+      calories: 194.5,
+      protein: 8.5,
+      carbs: 33.2,
+      fat: 3.5,
+    });
+    expect(scaleNutrition(food, 0)).toEqual({
+      calories: 0,
+      protein: 0,
+      carbs: 0,
+      fat: 0,
+    });
+  });
+
+  it("estimates daily calories only with complete profile data", () => {
+    expect(calculateCalorieSuggestion(DEFAULT_PROFILE)).toBeNull();
+    const profile = {
+      ...DEFAULT_PROFILE,
+      age: 30,
+      currentWeightKg: 72.5,
+      heightCm: 178,
+      sex: "male" as const,
+      weightGoal: "lose" as const,
+    };
+    expect(calculateCalorieSuggestion(profile)).toBe(2300);
+    expect(
+      calculateCalorieSuggestion({ ...profile, sex: "unspecified" }),
+    ).toBeNull();
   });
 });
