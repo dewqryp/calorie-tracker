@@ -197,10 +197,15 @@ export function removeWeightMeasurement(date: string) {
   return request<void>(`/weight/${encodeURIComponent(date)}`, { method: "DELETE" });
 }
 
-export async function getNutritionHistory(from: string, to: string) {
+export async function getNutritionHistory(
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+) {
   const params = new URLSearchParams({ from, to });
   const result = await request<{ days: NutritionHistoryDay[] }>(
     `/tracker/history?${params.toString()}`,
+    { signal },
   );
   return result.days;
 }

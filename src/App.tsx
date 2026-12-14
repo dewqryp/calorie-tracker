@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -13,48 +15,89 @@ import {
   Check,
   Cloud,
   ChevronDown,
+  BarChart3,
+  BookOpen,
+  Database,
+  Home,
   CircleHelp,
   Flame,
+  Moon,
   Leaf,
   LogIn,
   LogOut,
   Pencil,
   Plus,
+  Settings,
   Search,
   Sparkles,
+  Sun,
   Trash2,
+  TrendingUp,
   X,
 } from "lucide-react";
 import {
   addEntry,
+  createPersonalFood,
+  createRecipe,
   getFoodCatalog,
   getCurrentAccount,
   getDay,
+  getFoodFavorites,
+  getPersonalFoods,
+  getProfile,
+  getRecipes,
+  getWeightHistory,
   importLocalTracker,
   loginAccount,
   logoutAccount,
   registerAccount,
   removeEntry,
+  removePersonalFood,
+  removeRecipe,
+  removeWeightMeasurement,
   searchFoods,
+  saveProfile,
+  saveWeightMeasurement,
+  setFoodFavorite,
   setDailyGoal,
   updateEntry,
+  updatePersonalFood,
+  updateRecipe,
   type Account,
   type AuthResult,
   type FoodCatalogItem,
   type FoodCatalogPage,
+  type Recipe as ApiRecipe,
+  type RecipeInput,
 } from "./api";
+import type { WorkspacePage } from "./FeatureWorkspace";
 import { createDemoState } from "./sampleData";
 import {
   dateKey,
   formatDate,
   formatNumber,
-  NUTRIENT_GOALS,
   progressPercent,
+  scaleNutrition,
   shiftDate,
   sumNutrition,
 } from "./nutrition";
+import {
+  createPersonalData,
+  loadPersonalData,
+  savePersonalData,
+} from "./personalStorage";
 import { loadTrackerState, saveTrackerState } from "./storage";
-import { MEALS, type FoodEntry, type MealId, type TrackerState } from "./types";
+import {
+  MEALS,
+  type FoodEntry,
+  type MealId,
+  type NutritionFood,
+  type PersonalData,
+  type PersonalProfile,
+  type SavedRecipe,
+  type TrackerState,
+  type WeightMeasurement,
+} from "./types";
 
 type ModalState =
   | { kind: "add"; meal: MealId; initialFood?: FoodCatalogItem }
@@ -65,6 +108,24 @@ type ModalState =
   | null;
 
 const today = dateKey(new Date());
+const FeatureWorkspace = lazy(() =>
+  import("./FeatureWorkspace").then((module) => ({
+    default: module.FeatureWorkspace,
+  })),
+);
+
+const PAGE_NAV: Array<{
+  id: WorkspacePage;
+  label: string;
+  Icon: typeof Home;
+}> = [
+  { id: "dashboard", label: "Дневник", Icon: Home },
+  { id: "foods", label: "Продукты", Icon: Database },
+  { id: "recipes", label: "Рецепты", Icon: BookOpen },
+  { id: "progress", label: "Прогресс", Icon: TrendingUp },
+  { id: "history", label: "История", Icon: BarChart3 },
+  { id: "settings", label: "Профиль", Icon: Settings },
+];
 
 function getInitialState(): { state: TrackerState; error: string | null } {
   try {
@@ -78,15 +139,87 @@ function getInitialState(): { state: TrackerState; error: string | null } {
   }
 }
 
+function getInitialPersonalData(): {
+  data: PersonalData;
+  error: string | null;
+} {
+  try {
+    const data = loadPersonalData(window.localStorage);
+    const savedTheme = window.localStorage.getItem("emko-theme");
+    if (savedTheme === "light" || savedTheme === "dark") data.theme = savedTheme;
+    return { data, error: null };
+  } catch (error) {
+    return {
+      data: createPersonalData(),
+      error:
+        error instanceof Error
+          ? error.message
+          : "Не удалось прочитать сохранённый профиль.",
+    };
+  }
+}
+
+function mapRemoteRecipe(recipe: ApiRecipe): SavedRecipe {
+  return {
+    id: recipe.id,
+    name: recipe.name,
+    servings: recipe.servings,
+    ingredients: recipe.ingredients.map((ingredient) => {
+      const factor = 100 / ingredient.portionGrams;
+      return {
+        portionGrams: ingredient.portionGrams,
+        food: {
+          id: ingredient.foodId,
+          name: ingredient.name,
+          category: ingredient.category,
+          source: ingredient.source,
+          portion: 100,
+          calories: ingredient.calories * factor,
+          protein: ingredient.protein * factor,
+          carbs: ingredient.carbs * factor,
+          fat: ingredient.fat * factor,
+        },
+      };
+    }),
+  };
+}
+
 function App() {
   const [initial] = useState(getInitialState);
+  const [personalInitial] = useState(getInitialPersonalData);
   const [data, setData] = useState(initial.state);
+  const [personalData, setPersonalData] = useState(personalInitial.data);
   const [selectedDate, setSelectedDate] = useState(today);
+  const [activePage, setActivePage] = useState<WorkspacePage>("dashboard");
   const [modal, setModal] = useState<ModalState>(null);
-  const [storageError, setStorageError] = useState(initial.error);
+  const [storageError, setStorageError] = useState(
+    initial.error ?? personalInitial.error,
+  );
   const [user, setUser] = useState<Account | null>(null);
   const [serverLoading, setServerLoading] = useState(false);
   const savedState = useRef(data);
+  const savedPersonalData = useRef(personalData);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = personalData.theme;
+    try {
+      window.localStorage.setItem("emko-theme", personalData.theme);
+    } catch {
+      setStorageError("Не удалось сохранить выбранную тему в этом браузере.");
+    }
+  }, [personalData.theme]);
+
+  useEffect(() => {
+    if (user || savedPersonalData.current === personalData) return;
+    savedPersonalData.current = personalData;
+    try {
+      savePersonalData(window.localStorage, personalData);
+    } catch {
+      setStorageError(
+        "Не получилось сохранить профиль и личные данные в этом браузере.",
+      );
+    }
+  }, [personalData, user]);
 
   useEffect(() => {
     let active = true;
@@ -117,6 +250,47 @@ function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    Promise.all([
+      getProfile(),
+      getPersonalFoods(),
+      getFoodFavorites(),
+      getRecipes(),
+      getWeightHistory(),
+    ])
+      .then(([profile, foods, favorites, recipes, weights]) => {
+        if (!active) return;
+        setPersonalData((current) => {
+          const nextPersonalData: PersonalData = {
+            ...current,
+            profile,
+            foods: foods.map(({ favorite: _favorite, ...food }) => food),
+            favorites,
+            recipes: recipes.map(mapRemoteRecipe),
+            weights,
+          };
+          savedPersonalData.current = nextPersonalData;
+          return nextPersonalData;
+        });
+        setData((current) => ({ ...current, goal: profile.calorieGoal }));
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setStorageError(
+            error instanceof Error
+              ? `Не удалось загрузить личные данные аккаунта: ${error.message}`
+              : "Не удалось загрузить личные данные аккаунта.",
+          );
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const refreshDay = useCallback(async (date: string) => {
     const snapshot = await getDay(date);
@@ -256,6 +430,11 @@ function App() {
   async function saveGoal(goal: number) {
     if (user) {
       await setDailyGoal(selectedDate, goal);
+      const profile = await saveProfile({
+        ...personalData.profile,
+        calorieGoal: goal,
+      });
+      setPersonalData((current) => ({ ...current, profile }));
       await refreshDay(selectedDate);
       setStorageError(null);
       setModal(null);
@@ -263,6 +442,10 @@ function App() {
     }
 
     setData((current) => ({ ...current, goal }));
+    setPersonalData((current) => ({
+      ...current,
+      profile: { ...current.profile, calorieGoal: goal },
+    }));
     setModal(null);
   }
 
@@ -270,9 +453,60 @@ function App() {
     if (result.created) {
       try {
         await importLocalTracker(data);
-      } catch {
+        await saveProfile(personalData.profile);
+        const customFoodIds = new Map<string, string>();
+        for (const food of personalData.foods) {
+          const createdFood = await createPersonalFood({
+            name: food.name,
+            category: food.category,
+            calories: food.calories,
+            protein: food.protein,
+            carbs: food.carbs,
+            fat: food.fat,
+          });
+          customFoodIds.set(food.id, createdFood.id);
+        }
+        for (const measurement of personalData.weights) {
+          await saveWeightMeasurement(measurement.date, measurement.weightKg);
+        }
+        for (const food of personalData.favorites) {
+          await setFoodFavorite(
+            food.source === "custom"
+              ? customFoodIds.get(food.id) ?? food.id
+              : food.id,
+            food.source === "custom" ? "custom" : "catalog",
+            true,
+          );
+        }
+        for (const recipe of personalData.recipes) {
+          const ingredients = recipe.ingredients.map((ingredient) => {
+            const foodId =
+              ingredient.food.source === "custom"
+                ? customFoodIds.get(ingredient.food.id)
+                : ingredient.food.id;
+            if (!foodId) {
+              throw new Error(
+                `Не найден личный продукт для рецепта «${recipe.name}».`,
+              );
+            }
+            return {
+              ...(ingredient.food.source === "custom"
+                ? { userFoodId: foodId }
+                : { catalogFoodId: foodId }),
+              portionGrams: ingredient.portionGrams,
+            };
+          });
+          await createRecipe({
+            name: recipe.name,
+            servings: recipe.servings,
+            ingredients,
+          });
+        }
+      } catch (error) {
         setStorageError(
-          "Аккаунт создан, но локальный дневник не удалось импортировать. Данные в этом браузере сохранены.",
+          error instanceof Error
+            ? `Аккаунт создан, но не все локальные данные удалось перенести: ${error.message}`
+            : "Аккаунт создан, но не все локальные данные удалось перенести.",
         );
       }
     }
@@ -294,8 +528,15 @@ function App() {
     try {
       await logoutAccount();
       const localState = loadTrackerState(window.localStorage, today);
+      const localPersonalData = loadPersonalData(window.localStorage);
+      const savedTheme = window.localStorage.getItem("emko-theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        localPersonalData.theme = savedTheme;
+      }
       savedState.current = localState;
+      savedPersonalData.current = localPersonalData;
       setData(localState);
+      setPersonalData(localPersonalData);
       setSelectedDate(today);
       setUser(null);
       setStorageError(null);
@@ -306,6 +547,234 @@ function App() {
           : "Не удалось выйти из облачного аккаунта.",
       );
     }
+  }
+
+  async function saveUserProfile(profile: PersonalProfile) {
+    if (user) {
+      const savedProfile = await saveProfile(profile);
+      await setDailyGoal(selectedDate, savedProfile.calorieGoal);
+      setPersonalData((current) => ({ ...current, profile: savedProfile }));
+      setData((current) => ({ ...current, goal: savedProfile.calorieGoal }));
+      setStorageError(null);
+      return;
+    }
+
+    setPersonalData((current) => ({ ...current, profile }));
+    setData((current) => ({ ...current, goal: profile.calorieGoal }));
+  }
+
+  async function saveUserWeight(date: string, weightKg: number) {
+    let weights: WeightMeasurement[];
+    if (user) {
+      await saveWeightMeasurement(date, weightKg);
+      weights = await getWeightHistory();
+    } else {
+      const measurement = {
+        id: `local-${date}`,
+        date,
+        weightKg,
+      };
+      weights = [
+        ...personalData.weights.filter((item) => item.date !== date),
+        measurement,
+      ].sort((left, right) => left.date.localeCompare(right.date));
+    }
+    const latestWeight = weights.at(-1)?.weightKg ?? null;
+    if (user) {
+      const profile = await saveProfile({
+        ...personalData.profile,
+        currentWeightKg: latestWeight,
+      });
+      setPersonalData((current) => ({
+        ...current,
+        profile,
+        weights,
+      }));
+    } else {
+      setPersonalData((current) => ({
+        ...current,
+        profile: { ...current.profile, currentWeightKg: latestWeight },
+        weights,
+      }));
+    }
+  }
+
+  async function deleteUserWeight(date: string) {
+    let weights: WeightMeasurement[];
+    if (user) {
+      await removeWeightMeasurement(date);
+      weights = await getWeightHistory();
+    } else {
+      weights = personalData.weights.filter((item) => item.date !== date);
+    }
+    const latestWeight = weights.at(-1)?.weightKg ?? null;
+    if (user) {
+      const profile = await saveProfile({
+        ...personalData.profile,
+        currentWeightKg: latestWeight,
+      });
+      setPersonalData((current) => ({
+        ...current,
+        profile,
+        weights,
+      }));
+    } else {
+      setPersonalData((current) => ({
+        ...current,
+        profile: { ...current.profile, currentWeightKg: latestWeight },
+        weights,
+      }));
+    }
+  }
+
+  async function saveUserFood(
+    id: string | null,
+    food: Omit<NutritionFood, "id" | "source" | "portion">,
+  ) {
+    if (user) {
+      if (id) await updatePersonalFood(id, food);
+      else await createPersonalFood(food);
+      const [foods, favorites] = await Promise.all([
+        getPersonalFoods(),
+        getFoodFavorites(),
+      ]);
+      setPersonalData((current) => ({
+        ...current,
+        foods: foods.map(({ favorite: _favorite, ...item }) => item),
+        favorites,
+      }));
+      return;
+    }
+
+    const nextFood: NutritionFood = {
+      ...food,
+      id: id ?? window.crypto.randomUUID(),
+      source: "custom",
+      portion: 100,
+    };
+    setPersonalData((current) => ({
+      ...current,
+      foods: id
+        ? current.foods.map((item) => (item.id === id ? nextFood : item))
+        : [...current.foods, nextFood],
+    }));
+  }
+
+  async function deleteUserFood(id: string) {
+    if (user) {
+      await removePersonalFood(id);
+      const [foods, favorites] = await Promise.all([
+        getPersonalFoods(),
+        getFoodFavorites(),
+      ]);
+      setPersonalData((current) => ({
+        ...current,
+        foods: foods.map(({ favorite: _favorite, ...item }) => item),
+        favorites,
+      }));
+      return;
+    }
+    if (
+      personalData.recipes.some((recipe) =>
+        recipe.ingredients.some((ingredient) => ingredient.food.id === id),
+      )
+    ) {
+      throw new Error("Сначала удали этот продукт из связанных рецептов.");
+    }
+    setPersonalData((current) => ({
+      ...current,
+      foods: current.foods.filter((food) => food.id !== id),
+      favorites: current.favorites.filter((food) => food.id !== id),
+    }));
+  }
+
+  async function toggleFoodFavorite(food: NutritionFood) {
+    const isFavorite = personalData.favorites.some(
+      (item) => item.source === food.source && item.id === food.id,
+    );
+    if (user) {
+      await setFoodFavorite(
+        food.id,
+        food.source === "custom" ? "custom" : "catalog",
+        !isFavorite,
+      );
+      const favorites = await getFoodFavorites();
+      setPersonalData((current) => ({ ...current, favorites }));
+      return;
+    }
+    setPersonalData((current) => ({
+      ...current,
+      favorites: isFavorite
+        ? current.favorites.filter(
+            (item) => item.source !== food.source || item.id !== food.id,
+          )
+        : [...current.favorites, food],
+    }));
+  }
+
+  async function saveUserRecipe(
+    id: string | null,
+    input: RecipeInput,
+    localRecipe: SavedRecipe,
+  ) {
+    if (user) {
+      if (id) await updateRecipe(id, input);
+      else await createRecipe(input);
+      const recipes = await getRecipes();
+      setPersonalData((current) => ({
+        ...current,
+        recipes: recipes.map(mapRemoteRecipe),
+      }));
+      return;
+    }
+    setPersonalData((current) => ({
+      ...current,
+      recipes: id
+        ? current.recipes.map((recipe) =>
+            recipe.id === id ? localRecipe : recipe,
+          )
+        : [...current.recipes, localRecipe],
+    }));
+  }
+
+  async function deleteUserRecipe(id: string) {
+    if (user) {
+      await removeRecipe(id);
+    }
+    setPersonalData((current) => ({
+      ...current,
+      recipes: current.recipes.filter((recipe) => recipe.id !== id),
+    }));
+  }
+
+  async function addRecipeToDiary(recipe: SavedRecipe, meal: MealId) {
+    const totals = recipe.ingredients.reduce(
+      (current, ingredient) => {
+        const scaled = scaleNutrition(ingredient.food, ingredient.portionGrams);
+        return {
+          calories: current.calories + scaled.calories,
+          protein: current.protein + scaled.protein,
+          carbs: current.carbs + scaled.carbs,
+          fat: current.fat + scaled.fat,
+          portion: current.portion + ingredient.portionGrams,
+        };
+      },
+      { calories: 0, protein: 0, carbs: 0, fat: 0, portion: 0 },
+    );
+    await saveEntry({
+      id: window.crypto.randomUUID(),
+      name: recipe.name,
+      portion: totals.portion / recipe.servings,
+      calories: Math.round((totals.calories / recipe.servings) * 10) / 10,
+      protein: Math.round((totals.protein / recipe.servings) * 10) / 10,
+      carbs: Math.round((totals.carbs / recipe.servings) * 10) / 10,
+      fat: Math.round((totals.fat / recipe.servings) * 10) / 10,
+      meal,
+    });
+  }
+
+  function changeTheme(theme: PersonalData["theme"]) {
+    setPersonalData((current) => ({ ...current, theme }));
   }
 
   function changeDate(days: number) {
@@ -381,6 +850,41 @@ function App() {
       </header>
 
       <main className="page">
+        <nav className="app-navigation" aria-label="Основные разделы">
+          {PAGE_NAV.map(({ id, label, Icon }) => (
+            <button
+              type="button"
+              key={id}
+              className={activePage === id ? "is-active" : ""}
+              aria-current={activePage === id ? "page" : undefined}
+              onClick={() => setActivePage(id)}
+            >
+              <Icon size={16} aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+          <span className="navigation-spacer" />
+          <button
+            type="button"
+            className="theme-quick-toggle"
+            aria-label={
+              personalData.theme === "dark"
+                ? "Включить светлую тему"
+                : "Включить тёмную тему"
+            }
+            onClick={() =>
+              changeTheme(personalData.theme === "dark" ? "light" : "dark")
+            }
+          >
+            {personalData.theme === "dark" ? (
+              <Sun size={16} />
+            ) : (
+              <Moon size={16} />
+            )}
+          </button>
+        </nav>
+
+        {activePage === "dashboard" && (
         <section className="page-heading" aria-labelledby="page-title">
           <div>
             <div className="eyebrow">
@@ -433,6 +937,7 @@ function App() {
             )}
           </div>
         </section>
+        )}
 
         {storageError && (
           <div className="storage-alert" role="alert">
@@ -453,6 +958,7 @@ function App() {
           </div>
         )}
 
+        {activePage === "dashboard" ? (
         <div className="dashboard-grid">
           <div className="main-column">
             <section className="calorie-card" aria-labelledby="calorie-title">
@@ -713,21 +1219,21 @@ function App() {
                   label="Белки"
                   abbreviation="Б"
                   value={totals.protein}
-                  goal={NUTRIENT_GOALS.protein}
+                  goal={personalData.profile.proteinGoal}
                   color="mint"
                 />
                 <NutrientProgress
                   label="Углеводы"
                   abbreviation="У"
                   value={totals.carbs}
-                  goal={NUTRIENT_GOALS.carbs}
+                  goal={personalData.profile.carbsGoal}
                   color="yellow"
                 />
                 <NutrientProgress
                   label="Жиры"
                   abbreviation="Ж"
                   value={totals.fat}
-                  goal={NUTRIENT_GOALS.fat}
+                  goal={personalData.profile.fatGoal}
                   color="coral"
                 />
               </div>
@@ -767,6 +1273,32 @@ function App() {
             </div>
           </aside>
         </div>
+        ) : (
+          <Suspense fallback={<div className="workspace-loading" role="status">Открываем раздел…</div>}>
+            <FeatureWorkspace
+              page={activePage}
+              personalData={personalData}
+              entriesByDate={data.entriesByDate}
+              selectedDate={selectedDate}
+              isAccount={Boolean(user)}
+              onSaveProfile={saveUserProfile}
+              onSaveWeight={saveUserWeight}
+              onDeleteWeight={deleteUserWeight}
+              onSaveFood={saveUserFood}
+              onDeleteFood={deleteUserFood}
+              onToggleFavorite={toggleFoodFavorite}
+              onSaveRecipe={saveUserRecipe}
+              onDeleteRecipe={deleteUserRecipe}
+              onAddRecipe={addRecipeToDiary}
+              onStartFood={(food, meal) =>
+                setModal({ kind: "add", meal, initialFood: food })
+              }
+              onSelectDate={setSelectedDate}
+              onOpenDiary={() => setActivePage("dashboard")}
+              onThemeChange={changeTheme}
+            />
+          </Suspense>
+        )}
 
         <footer className="page-footer">
           <span>Ёмко · личный дневник питания</span>
@@ -1099,6 +1631,9 @@ function FoodDialog({
   const [fat, setFat] = useState(
     entry?.fat.toString() ?? initialFood?.fat.toString() ?? "",
   );
+  const [selectedFood, setSelectedFood] = useState<NutritionFood | null>(
+    initialFood ?? null,
+  );
   const [selectedMeal, setSelectedMeal] = useState(entry?.meal ?? meal);
   const [catalogFoods, setCatalogFoods] = useState<
     FoodCatalogItem[]
@@ -1107,6 +1642,10 @@ function FoodDialog({
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const isEditing = Boolean(entry);
+  const scaledNutrition =
+    selectedFood && Number(portion) > 0
+      ? scaleNutrition(selectedFood, Number(portion))
+      : null;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1159,10 +1698,10 @@ function FoodDialog({
         id: entry?.id ?? window.crypto.randomUUID(),
         name: name.trim(),
         portion: Number(portion),
-        calories: Number(calories),
-        protein: Number(protein || 0),
-        carbs: Number(carbs || 0),
-        fat: Number(fat || 0),
+        calories: scaledNutrition?.calories ?? Number(calories),
+        protein: scaledNutrition?.protein ?? Number(protein || 0),
+        carbs: scaledNutrition?.carbs ?? Number(carbs || 0),
+        fat: scaledNutrition?.fat ?? Number(fat || 0),
         meal: selectedMeal,
       });
     } catch (error) {
@@ -1175,6 +1714,7 @@ function FoodDialog({
   }
 
   function selectFood(food: FoodCatalogItem) {
+    setSelectedFood(food);
     setName(food.name);
     setPortion(food.portion.toString());
     setCalories(food.calories.toString());
@@ -1182,6 +1722,16 @@ function FoodDialog({
     setCarbs(food.carbs.toString());
     setFat(food.fat.toString());
     setCatalogFoods([]);
+  }
+
+  function switchToManualNutrition() {
+    if (scaledNutrition) {
+      setCalories(String(scaledNutrition.calories));
+      setProtein(String(scaledNutrition.protein));
+      setCarbs(String(scaledNutrition.carbs));
+      setFat(String(scaledNutrition.fat));
+    }
+    setSelectedFood(null);
   }
 
   return (
@@ -1284,7 +1834,8 @@ function FoodDialog({
               min="0"
               max="10000"
               step="1"
-              value={calories}
+              readOnly={Boolean(selectedFood)}
+              value={scaledNutrition?.calories ?? calories}
               onChange={(event) => setCalories(event.target.value)}
               placeholder="240"
             />
@@ -1300,7 +1851,8 @@ function FoodDialog({
                 min="0"
                 max="1000"
                 step="0.1"
-                value={protein}
+                readOnly={Boolean(selectedFood)}
+                value={scaledNutrition?.protein ?? protein}
                 onChange={(event) => setProtein(event.target.value)}
                 placeholder="0"
               />
@@ -1312,7 +1864,8 @@ function FoodDialog({
                 min="0"
                 max="1000"
                 step="0.1"
-                value={carbs}
+                readOnly={Boolean(selectedFood)}
+                value={scaledNutrition?.carbs ?? carbs}
                 onChange={(event) => setCarbs(event.target.value)}
                 placeholder="0"
               />
@@ -1324,13 +1877,23 @@ function FoodDialog({
                 min="0"
                 max="1000"
                 step="0.1"
-                value={fat}
+                readOnly={Boolean(selectedFood)}
+                value={scaledNutrition?.fat ?? fat}
                 onChange={(event) => setFat(event.target.value)}
                 placeholder="0"
               />
             </label>
           </div>
         </fieldset>
+        {selectedFood && (
+          <button
+            type="button"
+            className="text-button nutrition-manual-toggle"
+            onClick={switchToManualNutrition}
+          >
+            Ввести значения вручную
+          </button>
+        )}
         <label className="form-field">
           <span>Приём пищи</span>
           <select
